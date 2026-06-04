@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/cs-sendto/sendto-sdk-go/internal/testutil"
@@ -36,7 +37,10 @@ func TestAccountsCreateUsesBaseURLAndHeaders(t *testing.T) {
 		t.Fatalf("new client: %v", err)
 	}
 
-	response, err := client.Accounts.Create(context.Background(), Account{
+	response, err := client.Accounts.Create(context.Background(), struct {
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	}{
 		Name:  "Jane",
 		Email: "jane@example.com",
 	})
@@ -45,6 +49,44 @@ func TestAccountsCreateUsesBaseURLAndHeaders(t *testing.T) {
 	}
 	if response.ID != "acc_123" {
 		t.Fatalf("id = %q", response.ID)
+	}
+}
+
+func TestAccountsCreateValidatesEmail(t *testing.T) {
+	t.Parallel()
+
+	client, err := New("test-key")
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		email string
+	}{
+		{name: "empty", email: ""},
+		{name: "invalid", email: "not-an-email"},
+		{name: "missing domain", email: "jane@"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := client.Accounts.Create(context.Background(), struct {
+				Name  string `json:"name"`
+				Email string `json:"email"`
+			}{
+				Name:  "Jane",
+				Email: tt.email,
+			})
+			if err == nil {
+				t.Fatal("error is nil")
+			}
+			if got := err.Error(); got != "sendto: account email must be valid" {
+				t.Fatalf("error = %q", got)
+			}
+		})
 	}
 }
 
@@ -76,6 +118,41 @@ func TestAccountsExistsByEmailReturnsFalseOnNotFound(t *testing.T) {
 	}
 }
 
+func TestAccountsGetByIDMapsIntoResult(t *testing.T) {
+	t.Parallel()
+
+	server := testutil.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/Accounts/Account" {
+			t.Fatalf("path = %s", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("uuid"); got != "acc_123" {
+			t.Fatalf("uuid query = %q", got)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"name":  "Jane",
+			"email": "jane@example.com",
+		})
+	}))
+
+	client, err := New("test-key", WithBaseURL(server.URL+"/api/"))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	var account struct {
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	}
+	if err := client.Accounts.GetByID(context.Background(), "acc_123", &account); err != nil {
+		t.Fatalf("get by ID: %v", err)
+	}
+	if account.Name != "Jane" || account.Email != "jane@example.com" {
+		t.Fatalf("account = %+v", account)
+	}
+}
+
 func TestAgentsChatUsesCustomURL(t *testing.T) {
 	t.Parallel()
 
@@ -103,7 +180,13 @@ func TestHTTPErrorIsTyped(t *testing.T) {
 	t.Parallel()
 
 	server := testutil.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "not found", http.StatusNotFound)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":        "NOT_FOUND",
+			"identifier":  "Account",
+			"description": "Account was not found",
+		})
 	}))
 
 	client, err := New("test-key", WithBaseURL(server.URL+"/"))
@@ -125,5 +208,14 @@ func TestHTTPErrorIsTyped(t *testing.T) {
 	}
 	if apiErr.StatusCode != http.StatusNotFound {
 		t.Fatalf("status code = %d", apiErr.StatusCode)
+	}
+	if apiErr.Message != "Account was not found" {
+		t.Fatalf("message = %q", apiErr.Message)
+	}
+	if !strings.Contains(err.Error(), "Account was not found") {
+		t.Fatalf("error = %q", err.Error())
+	}
+	if !strings.Contains(apiErr.Body, `"description":"Account was not found"`) {
+		t.Fatalf("body = %q", apiErr.Body)
 	}
 }

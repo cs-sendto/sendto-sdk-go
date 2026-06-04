@@ -76,15 +76,23 @@ func WithBaseURL(rawURL string) Option {
 type Error struct {
 	StatusCode int
 	Status     string
+	Message    string
 	Body       string
 }
 
 func (e *Error) Error() string {
-	if e.Body == "" {
+	if e.Message != "" {
+		return fmt.Sprintf("sendto: request failed with status %s: %s", e.Status, e.Message)
+	}
+	if e.Body != "" {
+		return fmt.Sprintf("sendto: request failed with status %s: %s", e.Status, e.Body)
+	}
+
+	if e.Status != "" {
 		return fmt.Sprintf("sendto: request failed with status %s", e.Status)
 	}
 
-	return fmt.Sprintf("sendto: request failed with status %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("sendto: request failed with status %d", e.StatusCode)
 }
 
 func (e *Error) IsNotFound() bool {
@@ -221,10 +229,58 @@ func checkResponse(resp *http.Response) error {
 		return fmt.Errorf("sendto: read error response: %w", err)
 	}
 
+	body := strings.TrimSpace(string(responseBody))
 	return &Error{
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
-		Body:       strings.TrimSpace(string(responseBody)),
+		Message:    errorMessage(responseBody),
+		Body:       body,
+	}
+}
+
+func errorMessage(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+
+	var payload any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return strings.TrimSpace(string(body))
+	}
+
+	return strings.TrimSpace(messageFromValue(payload))
+}
+
+func messageFromValue(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case []any:
+		messages := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if message := messageFromValue(item); message != "" {
+				messages = append(messages, message)
+			}
+		}
+
+		return strings.Join(messages, "; ")
+	case map[string]any:
+		for _, key := range []string{"description", "message", "error", "detail", "details", "title"} {
+			if message := messageFromValue(typed[key]); message != "" {
+				return message
+			}
+		}
+
+		messages := make([]string, 0, len(typed))
+		for key, item := range typed {
+			if message := messageFromValue(item); message != "" {
+				messages = append(messages, fmt.Sprintf("%s: %s", key, message))
+			}
+		}
+
+		return strings.Join(messages, "; ")
+	default:
+		return ""
 	}
 }
 

@@ -2,12 +2,13 @@ package sendto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
-	"time"
 )
 
 const (
@@ -21,41 +22,6 @@ type AccountsClient struct {
 	client      *Client
 	accountsURL string
 }
-
-type Account struct {
-	Name        string `json:"name"`
-	Email       string `json:"email"`
-	MobilePhone string `json:"mobilePhone,omitempty"`
-	Bio         string `json:"bio,omitempty"`
-
-	Mentoring   string `json:"cf_mentoring,omitempty"`
-	MentoringID string `json:"cf_mentoring_id,omitempty"`
-	Newsletter  bool   `json:"cf_newsletter"`
-}
-
-type AccountUpdate struct {
-	PaymentStatus string `json:"cf_payment_status"`
-	PaymentLog    string `json:"cf_payment_log"`
-	PaymentDate   string `json:"cf_payment_date,omitempty"`
-}
-
-type AccountGet struct {
-	Name        string `json:"name"`
-	Email       string `json:"email"`
-	MobilePhone string `json:"mobilePhone,omitempty"`
-	Bio         string `json:"bio,omitempty"`
-
-	CustomFields AccountCustomFields `json:"customFields,omitempty"`
-}
-
-type AccountCustomFields struct {
-	Mentoring     string `json:"cf_mentoring,omitempty"`
-	MentoringID   string `json:"cf_mentoring_id,omitempty"`
-	PaymentStatus string `json:"cf_payment_status,omitempty"`
-	PaymentLog    string `json:"cf_payment_log,omitempty"`
-	Newsletter    bool   `json:"cf_newsletter,omitempty"`
-}
-
 type AccountResponse struct {
 	ID string `json:"id"`
 }
@@ -77,7 +43,7 @@ func (c *AccountsClient) WithURL(rawURL string) *AccountsClient {
 	return &clone
 }
 
-func (c *AccountsClient) Create(ctx context.Context, account Account) (*AccountResponse, error) {
+func (c *AccountsClient) Create(ctx context.Context, account any) (*AccountResponse, error) {
 	if err := validateAccount(account); err != nil {
 		return nil, err
 	}
@@ -90,12 +56,9 @@ func (c *AccountsClient) Create(ctx context.Context, account Account) (*AccountR
 	return &response, nil
 }
 
-func (c *AccountsClient) Update(ctx context.Context, id string, account AccountUpdate) error {
+func (c *AccountsClient) Update(ctx context.Context, id string, account any) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("sendto: account ID is required")
-	}
-	if account.PaymentDate == "" {
-		account.PaymentDate = time.Now().UTC().Format(time.RFC3339)
 	}
 
 	if err := c.client.doJSON(ctx, http.MethodPatch, joinPath(c.accountsURL, id), account, nil); err != nil {
@@ -106,8 +69,8 @@ func (c *AccountsClient) Update(ctx context.Context, id string, account AccountU
 }
 
 func (c *AccountsClient) ExistsByEmail(ctx context.Context, email string) (bool, error) {
-	if strings.TrimSpace(email) == "" {
-		return false, errors.New("sendto: email is required")
+	if !isValidEmail(email) {
+		return false, errors.New("sendto: email must be valid")
 	}
 
 	accountURL := c.lookupURL()
@@ -126,9 +89,12 @@ func (c *AccountsClient) ExistsByEmail(ctx context.Context, email string) (bool,
 	return false, fmt.Errorf("sendto: check account by email: %w", err)
 }
 
-func (c *AccountsClient) GetByID(ctx context.Context, id string) (*AccountGet, error) {
+func (c *AccountsClient) GetByID(ctx context.Context, id string, result any) error {
 	if strings.TrimSpace(id) == "" {
-		return nil, errors.New("sendto: account ID is required")
+		return errors.New("sendto: account ID is required")
+	}
+	if result == nil {
+		return errors.New("sendto: account result is required")
 	}
 
 	accountURL := c.lookupURL()
@@ -136,16 +102,15 @@ func (c *AccountsClient) GetByID(ctx context.Context, id string) (*AccountGet, e
 	query.Set("uuid", strings.TrimSpace(id))
 	accountURL.RawQuery = query.Encode()
 
-	var response AccountGet
-	if err := c.client.doJSON(ctx, http.MethodGet, accountURL.String(), nil, &response); err != nil {
-		return nil, fmt.Errorf("sendto: get account by ID: %w", err)
+	if err := c.client.doJSON(ctx, http.MethodGet, accountURL.String(), nil, result); err != nil {
+		return fmt.Errorf("sendto: get account by ID: %w", err)
 	}
 
-	return &response, nil
+	return nil
 }
 
-func (c *AccountsClient) GetById(ctx context.Context, id string) (*AccountGet, error) {
-	return c.GetByID(ctx, id)
+func (c *AccountsClient) GetById(ctx context.Context, id string, result any) error {
+	return c.GetByID(ctx, id, result)
 }
 
 func (c *AccountsClient) lookupURL() *url.URL {
@@ -156,15 +121,35 @@ func (c *AccountsClient) lookupURL() *url.URL {
 	return &url.URL{Path: accountLookupPath}
 }
 
-func validateAccount(account Account) error {
-	if strings.TrimSpace(account.Name) == "" {
-		return errors.New("sendto: account name is required")
+func validateAccount(account any) error {
+	if account == nil {
+		return errors.New("sendto: account is required")
 	}
-	if strings.TrimSpace(account.Email) == "" {
-		return errors.New("sendto: account email is required")
+
+	var payload struct {
+		Email string `json:"email"`
+	}
+	body, err := json.Marshal(account)
+	if err != nil {
+		return fmt.Errorf("sendto: encode account for validation: %w", err)
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fmt.Errorf("sendto: decode account for validation: %w", err)
+	}
+	if !isValidEmail(payload.Email) {
+		return errors.New("sendto: account email must be valid")
 	}
 
 	return nil
+}
+
+func isValidEmail(email string) bool {
+	address, err := mail.ParseAddress(strings.TrimSpace(email))
+	if err != nil {
+		return false
+	}
+
+	return address.Address == strings.TrimSpace(email)
 }
 
 func joinPath(basePath string, parts ...string) string {

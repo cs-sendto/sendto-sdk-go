@@ -128,7 +128,8 @@ exists, err := client.Accounts.ExistsByEmail(ctx, "jane@example.com")
 Buscar por ID:
 
 ```go
-account, err := client.Accounts.GetByID(ctx, "account-id")
+var account Account
+err := client.Accounts.GetByID(ctx, "account-id", &account)
 ```
 
 ## Agents
@@ -151,8 +152,8 @@ response, err := client.Agents.Chat(ctx, sendto.AIAgentRequest{
 Erros HTTP da API são retornados como `*sendto.Error`:
 
 ```go
-account, err := client.Accounts.GetByID(ctx, "account-id")
-if err != nil {
+var account Account
+if err := client.Accounts.GetByID(ctx, "account-id", &account); err != nil {
 	if sendto.IsNotFound(err) {
 		// recurso não encontrado
 		return
@@ -160,8 +161,6 @@ if err != nil {
 
 	log.Fatal(err)
 }
-
-_ = account
 ```
 
 ## Compatibilidade

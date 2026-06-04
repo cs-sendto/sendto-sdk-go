@@ -6,17 +6,32 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"time"
 
 	sendto "github.com/cs-sendto/sendto-sdk-go"
 )
 
+type Account struct {
+	Name         string              `json:"name"`
+	Email        string              `json:"email"`
+	MobilePhone  string              `json:"mobilePhone,omitempty"`
+	Bio          string              `json:"bio,omitempty"`
+	CustomFields AccountCustomFields `json:"customFields,omitempty"`
+}
+
+type AccountCustomFields struct {
+	Mentoring     string `json:"cf_mentoring,omitempty"`
+	MentoringID   string `json:"cf_mentoring_id,omitempty"`
+	PaymentStatus string `json:"cf_payment_status,omitempty"`
+	PaymentLog    string `json:"cf_payment_log,omitempty"`
+	Newsletter    bool   `json:"cf_newsletter,omitempty"`
+}
+
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	apiKey := os.Getenv("SENDTO_API_KEY")
+	apiKey := "kyc_d3c500780d09a74d6cef4fc622c6efab" //os.Getenv("SENDTO_API_KEY")
 	if apiKey == "" {
 		log.Fatal("defina SENDTO_API_KEY antes de executar o exemplo")
 	}
@@ -24,9 +39,9 @@ func main() {
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	options := []sendto.Option{sendto.WithHTTPClient(httpClient)}
 
-	if baseURL := os.Getenv("SENDTO_BASE_URL"); baseURL != "" {
-		options = append(options, sendto.WithBaseURL(baseURL))
-	}
+	// if baseURL := os.Getenv("SENDTO_BASE_URL"); baseURL != "" {
+	// 	options = append(options, sendto.WithBaseURL(baseURL))
+	// }
 
 	client, err := sendto.New(apiKey, options...)
 	if err != nil {
@@ -34,7 +49,11 @@ func main() {
 	}
 
 	email := fmt.Sprintf("sdk-example-%d@example.com", time.Now().Unix())
-	account, err := client.Accounts.Create(ctx, sendto.Account{
+	account, err := client.Accounts.Create(ctx, struct {
+		Name       string `json:"name"`
+		Email      string `json:"email"`
+		Newsletter bool   `json:"cf_newsletter"`
+	}{
 		Name:       "SDK Example",
 		Email:      email,
 		Newsletter: true,
@@ -52,8 +71,8 @@ func main() {
 
 	fmt.Printf("conta existe para %s: %t\n", email, exists)
 
-	loadedAccount, err := client.Accounts.GetByID(ctx, account.ID)
-	if err != nil {
+	var loadedAccount Account
+	if err := client.Accounts.GetByID(ctx, account.ID, &loadedAccount); err != nil {
 		if sendto.IsNotFound(err) {
 			log.Fatalf("conta %s nao encontrada", account.ID)
 		}
