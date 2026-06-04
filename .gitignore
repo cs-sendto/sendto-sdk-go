@@ -1,0 +1,12 @@
+# Go build output
+bin/
+dist/
+*.exe
+*.test
+
+# Coverage and profiling
+coverage.out
+*.prof
+
+# Local environment
+.env
